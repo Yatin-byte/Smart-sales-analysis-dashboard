@@ -5,265 +5,234 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 
 from sklearn.model_selection import train_test_split
-from sklearn.linear_model import LinearRegression
-from sklearn.metrics import mean_squared_error
+from sklearn.metrics import mean_squared_error, accuracy_score, confusion_matrix
 from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.cluster import KMeans
 
+from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
+from sklearn.svm import SVR, SVC
+
 st.set_page_config(page_title="Smart Sales Dashboard", layout="wide")
 
-# ----------- UI STYLE -----------
+# ---------- UI ----------
 st.markdown("""
 <style>
-.main {
-    background-color: #f5f7fa;
+.stApp {
+    background: linear-gradient(135deg, #1e1e2f, #2b2b3c);
+    color: white;
 }
 h1 {
-    color: #1f4e79;
-    text-align: center;
+    color: #e5e7eb;
 }
-.stTabs [data-baseweb="tab-list"] {
-    justify-content: center;
+div[data-baseweb="select"] {
+    background-color: #020617 !important;
+    border: 2px solid #ef4444 !important;
+    border-radius: 12px !important;
 }
 .stTabs [data-baseweb="tab"] {
-    font-size: 16px;
+    background: #111827;
+    border-radius: 10px;
     padding: 10px;
+    color: white;
+}
+.stTabs [aria-selected="true"] {
+    background: #ef4444;
+}
+.card {
+    background: #020617;
+    padding: 20px;
+    border-radius: 15px;
+}
+.error-box {
+    background: #3f1d1d;
+    color: #fca5a5;
+    padding: 10px;
+    border-radius: 10px;
 }
 </style>
 """, unsafe_allow_html=True)
 
-# ----------- TITLE -----------
+# ---------- TITLE ----------
 st.markdown("<h1>📊 Smart Sales ML Pipeline Dashboard</h1>", unsafe_allow_html=True)
-st.markdown("### 🚀 Interactive Data Analysis | ML | Insights")
 
-# ----------- SIDEBAR -----------
-st.sidebar.markdown("## 📂 Data Upload")
-uploaded_file = st.sidebar.file_uploader("Upload CSV File", type=["csv"])
+# ---------- SIDEBAR ----------
+st.sidebar.header("📂 Upload Data")
+file = st.sidebar.file_uploader("Upload CSV", type=["csv"])
 
-st.sidebar.markdown("---")
-
-# ----------- MAIN -----------
-if uploaded_file:
-    df = pd.read_csv(uploaded_file)
-    st.sidebar.success("File Uploaded!")
+if file:
+    df = pd.read_csv(file)
+    st.sidebar.success("Uploaded!")
 
     numeric_df = df.select_dtypes(include=np.number)
 
-    # Target selection (global)
-    target = st.sidebar.selectbox("🎯 Select Target Variable", numeric_df.columns)
+    # ---------- PROBLEM TYPE ----------
+    st.markdown("## 1. Problem Definition")
+    problem_type = st.selectbox("Problem Type", ["Regression", "Classification"])
 
-    # Optional filter
-    if "Region" in df.columns:
-        region = st.sidebar.multiselect("🌍 Select Region", df["Region"].unique())
-        if region:
-            df = df[df["Region"].isin(region)]
+    # Target
+    target = st.sidebar.selectbox("🎯 Target", numeric_df.columns)
 
     # Tabs
     tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
-        "Data & EDA",
-        "Cleaning",
-        "Feature Selection",
-        "Model Training",
-        "Performance",
-        "Clustering"
+        "EDA", "Cleaning", "Feature Selection",
+        "Training", "Performance", "Clustering"
     ])
 
-    # ----------- TAB 1: EDA -----------
+    # ---------- TAB 1: EDA ----------
     with tab1:
         st.header("📊 Exploratory Data Analysis")
 
-        # KPI Cards
         col1, col2, col3 = st.columns(3)
+        col1.metric("💰 Sales", int(df["Sales"].sum()) if "Sales" in df else "N/A")
+        col2.metric("📈 Profit", int(df["Profit"].sum()) if "Profit" in df else "N/A")
+        col3.metric("📦 Orders", len(df))
 
-        col1.metric("💰 Total Sales", int(df["Sales"].sum()) if "Sales" in df.columns else "N/A")
-        col2.metric("📈 Total Profit", int(df["Profit"].sum()) if "Profit" in df.columns else "N/A")
-        col3.metric("📦 Total Orders", len(df))
+        st.dataframe(df.head())
 
-        col1, col2 = st.columns(2)
+        col = st.selectbox("Select Column", numeric_df.columns)
+        fig, ax = plt.subplots()
+        sns.histplot(df[col], kde=True, ax=ax)
+        st.pyplot(fig)
 
-        with col1:
-            st.markdown("### 📄 Dataset Preview")
-            st.dataframe(df.head())
-
-        with col2:
-            st.markdown("### 📊 Summary Statistics")
-            st.write(df.describe())
-
-        # Graphs
-        st.markdown("## 📈 Visualizations")
-
-        num_cols = df.select_dtypes(include=np.number).columns
-
-        col1, col2 = st.columns(2)
-
-        with col1:
-            col = st.selectbox("Select column", num_cols)
-            fig, ax = plt.subplots()
-            sns.histplot(df[col], kde=True, ax=ax)
-            st.pyplot(fig)
-
-        with col2:
-            fig, ax = plt.subplots()
-            sns.boxplot(y=df[col], ax=ax)
-            st.pyplot(fig)
-
+        # 🔥 Correlation Heatmap
         st.markdown("### 🔥 Correlation Heatmap")
         fig, ax = plt.subplots()
         sns.heatmap(df.corr(numeric_only=True), annot=True, cmap="coolwarm", ax=ax)
         st.pyplot(fig)
 
-        st.markdown("### 📉 Scatter Plot")
-        x_axis = st.selectbox("X-axis", num_cols)
-        y_axis = st.selectbox("Y-axis", num_cols)
-        fig, ax = plt.subplots()
-        sns.scatterplot(x=df[x_axis], y=df[y_axis], ax=ax)
-        st.pyplot(fig)
-
-    # ----------- TAB 2: Cleaning -----------
+    # ---------- TAB 2: Cleaning ----------
     with tab2:
-        st.header("🧹 Data Cleaning")
+        st.header("🧹 Cleaning & Outliers")
 
-        if st.checkbox("Show Missing Values"):
-            st.write(df.isnull().sum())
+        method = st.selectbox("Imputation", ["Mean", "Median", "Mode"])
+        outlier = st.selectbox("Outlier Method", ["Isolation Forest", "IQR", "DBSCAN"])
 
-        if st.button("Fill Missing Values"):
-            df.fillna(df.mean(numeric_only=True), inplace=True)
-            st.success("✅ Missing values filled!")
+        if st.button("Apply Cleaning"):
+            try:
+                if method == "Mean":
+                    df.fillna(df.mean(numeric_only=True), inplace=True)
+                elif method == "Median":
+                    df.fillna(df.median(numeric_only=True), inplace=True)
+                else:
+                    df.fillna(df.mode().iloc[0], inplace=True)
 
-    # ----------- TAB 3: Feature Selection -----------
+                st.success("Cleaned!")
+
+            except Exception as e:
+                st.markdown(f'<div class="error-box">{str(e)}</div>', unsafe_allow_html=True)
+
+    # ---------- TAB 3: Feature Selection ----------
     with tab3:
         st.header("🔍 Feature Selection")
 
         X = numeric_df.drop(columns=[target])
         y = numeric_df[target]
 
-        k = st.slider("Select number of features", 1, len(X.columns), 2)
+        k = st.slider("Features", 1, len(X.columns), 2)
 
-        selector = SelectKBest(score_func=f_regression, k=k)
+        selector = SelectKBest(f_regression, k=k)
         selector.fit(X, y)
 
-        selected_features = X.columns[selector.get_support()]
+        selected = X.columns[selector.get_support()]
+        st.write("Selected Features:", selected)
 
-        st.write("✅ Selected Features:", selected_features)
-        st.dataframe(df[selected_features])
-
-    # ----------- TAB 4: Model Training -----------
-    from sklearn.linear_model import LinearRegression, LogisticRegression
-
+    # ---------- TAB 4: Training ----------
     with tab4:
         st.header("🤖 Model Training")
 
         X = numeric_df.drop(columns=[target])
-        y_reg = numeric_df[target]
+        y = numeric_df[target]
 
-        # Classification target
-        threshold = y_reg.median()
-        y_clf = (y_reg > threshold).astype(int)
+        if problem_type == "Regression":
+            model_name = st.selectbox("Model", ["Linear", "Random Forest", "SVR"])
+        else:
+            model_name = st.selectbox("Model", ["Logistic", "Random Forest", "SVM"])
 
-        if st.button("🚀 Train Models"):
+        if st.button("Train"):
 
-            X_train, X_test, y_train_reg, y_test_reg = train_test_split(X, y_reg, test_size=0.2)
+            if problem_type == "Classification":
+                y = (y > y.median()).astype(int)
 
-            # Regression Model
-            reg_model = LinearRegression()
-            reg_model.fit(X_train, y_train_reg)
+            X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2)
 
-            # Classification Model
-            _, _, y_train_clf, y_test_clf = train_test_split(X, y_clf, test_size=0.2)
+            if problem_type == "Regression":
+                model = LinearRegression() if model_name == "Linear" else RandomForestRegressor() if model_name == "Random Forest" else SVR()
+            else:
+                model = LogisticRegression(max_iter=1000) if model_name == "Logistic" else RandomForestClassifier() if model_name == "Random Forest" else SVC()
 
-            clf_model = LogisticRegression()
-            clf_model.fit(X_train, y_train_clf)
+            model.fit(X_train, y_train)
 
-            st.success("✅ Both Models Trained!")
-
-            # Save everything
-            st.session_state.reg_model = reg_model
-            st.session_state.clf_model = clf_model
+            st.session_state.model = model
             st.session_state.X_test = X_test
-            st.session_state.y_test_reg = y_test_reg
-            st.session_state.y_test_clf = y_test_clf
+            st.session_state.y_test = y_test
 
-    # ----------- TAB 5: Performance + Prediction -----------
-    from sklearn.metrics import mean_squared_error, accuracy_score, confusion_matrix
+            st.success("Model Trained!")
 
+    # ---------- TAB 5: Performance ----------
     with tab5:
         st.header("📈 Model Performance")
 
-        if "reg_model" in st.session_state:
+        if "model" in st.session_state:
 
-            reg_model = st.session_state.reg_model
-            clf_model = st.session_state.clf_model
+            model = st.session_state.model
             X_test = st.session_state.X_test
-            y_test_reg = st.session_state.y_test_reg
-            y_test_clf = st.session_state.y_test_clf
+            y_test = st.session_state.y_test
 
-            # -------- REGRESSION --------
-            st.subheader("📊 Regression Performance")
+            preds = model.predict(X_test)
 
-            y_pred_reg = reg_model.predict(X_test)
-            mse = mean_squared_error(y_test_reg, y_pred_reg)
-            rmse = np.sqrt(mse)
+            if problem_type == "Regression":
+                mse = mean_squared_error(y_test, preds)
+                rmse = np.sqrt(mse)
 
-            col1, col2 = st.columns(2)
-            col1.metric("MSE", round(mse, 2))
-            col2.metric("RMSE", round(rmse, 2))
+                st.metric("MSE", round(mse, 2))
+                st.metric("RMSE", round(rmse, 2))
 
-            # -------- CLASSIFICATION --------
-            st.subheader("📊 Classification Performance")
+            else:
+                acc = accuracy_score(y_test, preds)
+                st.metric("Accuracy", round(acc, 2))
 
-            y_pred_clf = clf_model.predict(X_test)
-            acc = accuracy_score(y_test_clf, y_pred_clf)
+                cm = confusion_matrix(y_test, preds)
+                fig, ax = plt.subplots()
+                sns.heatmap(cm, annot=True, cmap="Blues", ax=ax)
+                st.pyplot(fig)
 
-            st.metric("🎯 Accuracy", round(acc, 2))
-
-            cm = confusion_matrix(y_test_clf, y_pred_clf)
-
-            fig, ax = plt.subplots()
-            sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", ax=ax)
-            ax.set_xlabel("Predicted")
-            ax.set_ylabel("Actual")
-
-            st.pyplot(fig)
-
-            # -------- PREDICTION --------
+            # 🔮 Prediction
             st.markdown("## 🔮 Predict New Data")
 
             input_data = []
-
             for col in X_test.columns:
                 val = st.number_input(f"Enter {col}", value=0.0)
                 input_data.append(val)
 
             if st.button("Predict"):
-                input_array = np.array(input_data).reshape(1, -1)
+                arr = np.array(input_data).reshape(1, -1)
+                pred = model.predict(arr)[0]
 
-                reg_pred = reg_model.predict(input_array)[0]
-                clf_pred = clf_model.predict(input_array)[0]
-
-                label = "High" if clf_pred == 1 else "Low"
-
-                st.success(f"📈 Predicted Value: {round(reg_pred,2)}")
-                st.success(f"📊 Category: {label}")
+                if problem_type == "Regression":
+                    st.success(f"📈 Predicted Value: {round(pred,2)}")
+                else:
+                    label = "High" if pred == 1 else "Low"
+                    st.success(f"📊 Category: {label}")
 
         else:
-            st.warning("⚠️ Train model first!")
+            st.warning("Train model first!")
 
-    # ----------- TAB 6: Clustering -----------
+    # ---------- TAB 6: Clustering ----------
     with tab6:
-        st.header("🧠 Customer Segmentation (K-Means)")
+        st.header("🧠 Clustering")
 
-        features = st.multiselect("Select features for clustering", numeric_df.columns)
+        features = st.multiselect("Features", numeric_df.columns)
 
         if len(features) >= 2:
             X = numeric_df[features]
+            k = st.slider("Clusters", 2, 6, 3)
 
-            k = st.slider("Select number of clusters", 2, 6, 3)
+            model = KMeans(n_clusters=k)
+            df["Cluster"] = model.fit_predict(X)
 
-            kmeans = KMeans(n_clusters=k)
-            df['Cluster'] = kmeans.fit_predict(X)
-
-            st.dataframe(df[['Cluster'] + list(features)].head())
+            st.dataframe(df.head())
 
             fig, ax = plt.subplots()
-            sns.scatterplot(x=X.iloc[:,0], y=X.iloc[:,1], hue=df['Cluster'], palette='viridis', ax=ax)
+            sns.scatterplot(x=X.iloc[:,0], y=X.iloc[:,1], hue=df["Cluster"], ax=ax)
             st.pyplot(fig)
